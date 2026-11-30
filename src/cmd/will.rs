@@ -35,8 +35,19 @@ fn build_will_payload(
     let user_id = load_session().map(|s| s.user_id).unwrap_or_default();
     let vc = VaultClient::new(api_url, jwt);
 
-    // Fetch all items
-    let all_items: Vec<serde_json::Value> = vc.get("/items").json().expect("invalid JSON");
+    // Fetch the items the heir will actually be handed.
+    //
+    // Issue #284: the plain `/items` listing is *session*-scoped, and
+    // the two session shapes are disjoint — a logged-in session sees
+    // the default-org rows, a personal session the `org_id IS NULL`
+    // ones — while the heir receives their union. Wrapping from the
+    // session listing therefore left the heir holding blobs from the
+    // other shape with no key, undecryptable and unreported.
+    // `?scope=personal-vault` is the heir set itself.
+    let all_items: Vec<serde_json::Value> = vc
+        .get_query("/items", &[("scope", "personal-vault")])
+        .json()
+        .expect("invalid JSON");
 
     // Filter items if specified
     let filter_labels: Option<Vec<&str>> = items_filter.map(|f| f.split(',').collect());
@@ -236,7 +247,13 @@ fn run_show(api_url: &str) {
         will["updated_at"].as_str().unwrap_or("?")
     );
 
-    if let Some(items) = will["wrapped_items"].as_object() {
+    // `items_with_keys` is the server's count, taken over whichever
+    // shape `wrapped_items` was stored in (#284) — reading the object
+    // map here printed nothing for a will written by the web UI, which
+    // stores an array.
+    if let Some(count) = will["items_with_keys"].as_u64() {
+        println!("Items:        {count} included");
+    } else if let Some(items) = will["wrapped_items"].as_object() {
         println!("Items:        {} included", items.len());
     }
 
@@ -245,6 +262,20 @@ fn run_show(api_url: &str) {
         println!("Key type:     passphrase (link-secret)");
     } else {
         println!("Key type:     X25519 (heir has account)");
+    }
+
+    // Issue #284: `wrapped_items` is a snapshot from when the will was
+    // written; the heir's item list is resolved fresh at access time.
+    // Anything added since arrives as a blob with no key, and until the
+    // server started reporting the difference nothing said so.
+    let uncovered = will["items_without_keys"]
+        .as_array()
+        .map(|a| a.len())
+        .unwrap_or(0);
+    if uncovered > 0 {
+        println!();
+        println!("warning: {uncovered} item(s) your heir would receive have no key in this will.");
+        println!("         They would arrive undecryptable. Run `vault will update` to re-wrap.");
     }
 }
 
