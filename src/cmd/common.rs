@@ -276,7 +276,10 @@ pub fn decrypt_item_blob(
     // S3 stores the base64-encoded blob; decode it to get the encrypted payload
     let blob_data = STANDARD.decode(&raw).unwrap_or(raw);
     let decrypted = vault_core::envelope::decrypt_blob_bytes(&blob_data, item_key, user_id).ok()?;
-    let blob: SecretBlob = serde_json::from_slice(&decrypted).ok()?;
+    // vault-ui and Python have always padded items, and vault-cli does
+    // since #267; older CLI items aren't padded.
+    let plaintext = vault_core::padding::unpad_or_raw(&decrypted);
+    let blob: SecretBlob = serde_json::from_slice(plaintext).ok()?;
     if blob.is_secret() || blob.is_file() {
         Some(blob)
     } else {

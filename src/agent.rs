@@ -363,8 +363,12 @@ fn run_start_inner(timeout_mins: u64, quiet: bool) {
                     std::process::exit(0);
                 }
                 Ok(nix::unistd::ForkResult::Child) => {
-                    // Grandchild: the actual daemon
+                    // Grandchild: the actual daemon. It's a fork of the
+                    // command that started it, so it must exit here: when
+                    // it returned, that command resumed and ran a second
+                    // time on `agent stop` or timeout (a second `put`).
                     run_daemon(sock, timeout_mins);
+                    std::process::exit(0);
                 }
                 Err(e) => {
                     eprintln!("error: second fork failed: {}", e);

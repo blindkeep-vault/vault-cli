@@ -453,14 +453,16 @@ pub fn run_grant_access(
 
     let grantor_id = body["grantor_id"].as_str().unwrap_or("");
 
-    let plaintext = vault_core::envelope::decrypt_blob_bytes(&blob_data, &item_key, grantor_id)
+    let decrypted = vault_core::envelope::decrypt_blob_bytes(&blob_data, &item_key, grantor_id)
         .unwrap_or_else(|e| {
             eprintln!("error decrypting grant content: {}", e);
             std::process::exit(1);
         });
+    // Padded unless an older vault-cli or vault-mobile wrote it (#267).
+    let plaintext = vault_core::padding::unpad_or_raw(&decrypted);
 
     // Try to parse as SecretBlob (CLI-created items)
-    if let Ok(blob) = serde_json::from_slice::<SecretBlob>(&plaintext) {
+    if let Ok(blob) = serde_json::from_slice::<SecretBlob>(plaintext) {
         if let Some(path) = output {
             std::fs::write(&path, blob.secret_value().unwrap_or("")).unwrap_or_else(|e| {
                 eprintln!("error writing {}: {}", path.display(), e);
@@ -473,12 +475,12 @@ pub fn run_grant_access(
     } else {
         // Raw content (e.g., web-created items)
         if let Some(path) = output {
-            std::fs::write(&path, &*plaintext).unwrap_or_else(|e| {
+            std::fs::write(&path, plaintext).unwrap_or_else(|e| {
                 eprintln!("error writing {}: {}", path.display(), e);
                 std::process::exit(1);
             });
             eprintln!("Written to {}", path.display());
-        } else if let Ok(text) = std::str::from_utf8(&plaintext) {
+        } else if let Ok(text) = std::str::from_utf8(plaintext) {
             print!("{}", text);
         } else {
             eprintln!("error: grant content is binary (use -o to save to file)");
