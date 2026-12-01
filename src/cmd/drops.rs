@@ -18,21 +18,7 @@ pub fn run_drop_download(
 
             let resolved_id = match drop_id {
                 Some(id) => id,
-                None => {
-                    eprintln!("Looking up drop by mnemonic...");
-                    let lookup_key = derive_drop_lookup_key(&mnemonic);
-                    let resp = vc.get_unauth_raw(&format!("/drops/by-words/{}", lookup_key));
-                    if !resp.status().is_success() {
-                        eprintln!("error: drop not found (expired or wrong words)");
-                        std::process::exit(1);
-                    }
-                    let drop: serde_json::Value = resp.json().expect("invalid JSON");
-                    if drop["claimed"].as_bool() == Some(true) {
-                        eprintln!("error: drop already claimed");
-                        std::process::exit(1);
-                    }
-                    drop["id"].as_str().expect("missing drop id").to_string()
-                }
+                None => resolve_drop_id_by_mnemonic(&vc, &mnemonic),
             };
 
             let resp = vc.get_unauth_raw(&format!("/drops/{}", resolved_id));
@@ -65,6 +51,40 @@ pub fn run_drop_download(
     }
 }
 
+/// Find the drop a mnemonic names. `GET /drops/by-words/:key` returns a
+/// list, because one upload can create a group of drops under the same
+/// words; take the first one still unclaimed, as vault-ui and the Python
+/// SDK do. This used to index the response as a single object, so every
+/// mnemonic download panicked with "missing drop id".
+fn resolve_drop_id_by_mnemonic(vc: &VaultClient, mnemonic: &str) -> String {
+    eprintln!("Looking up drop by mnemonic...");
+    let lookup_key = derive_drop_lookup_key(mnemonic);
+    let resp = vc.get_unauth_raw(&format!("/drops/by-words/{}", lookup_key));
+    if !resp.status().is_success() {
+        eprintln!("error: drop not found (expired or wrong words)");
+        std::process::exit(1);
+    }
+    let drops: Vec<serde_json::Value> = resp.json().unwrap_or_else(|e| {
+        eprintln!("error: invalid drop lookup response: {}", e);
+        std::process::exit(1);
+    });
+    if drops.is_empty() {
+        eprintln!("error: drop not found (expired or wrong words)");
+        std::process::exit(1);
+    }
+    let Some(drop) = drops.iter().find(|d| d["claimed"].as_bool() != Some(true)) else {
+        eprintln!("error: drop already claimed");
+        std::process::exit(1);
+    };
+    drop["id"]
+        .as_str()
+        .unwrap_or_else(|| {
+            eprintln!("error: drop lookup response has no id");
+            std::process::exit(1);
+        })
+        .to_string()
+}
+
 pub fn parse_input(key: &str, key2: Option<&str>) -> crate::ParsedInput {
     vault_core::parsing::parse_drop_input(key, key2).unwrap_or_else(|e| {
         eprintln!("error: {}", e);
@@ -79,26 +99,14 @@ pub fn download_drop(api_url: &str, drop_id: &str, key: &[u8; 32], output: Optio
     let encrypted = resp.bytes().expect("failed to read body");
     let encrypted = encrypted.as_ref();
 
-    if encrypted.len() < 24 {
-        eprintln!("error: blob too short");
-        std::process::exit(1);
-    }
-
-    let nonce = &encrypted[..24];
-    let ciphertext = &encrypted[24..];
-
     eprintln!("Decrypting...");
-    let padded = vault_core::crypto::decrypt_item_auto(key, ciphertext, nonce, b"drop-blob")
-        .unwrap_or_else(|e| {
-            eprintln!("error: decryption failed: {}", e);
-            std::process::exit(1);
-        });
-
-    let plain = unpad(&padded).unwrap_or_else(|e| {
-        eprintln!("error: unpad failed: {}", e);
+    // vault-core reads every framing a client has written (#266), so this
+    // opens drops from vault-ui and vault-mobile as well as older CLIs.
+    let plain = vault_core::drops::decrypt_drop_blob(key, encrypted).unwrap_or_else(|e| {
+        eprintln!("error: {}", e);
         std::process::exit(1);
     });
-    let (filename, file_data) = parse_envelope(plain, drop_id);
+    let (filename, file_data) = parse_envelope(&plain, drop_id);
 
     let out_path = output.unwrap_or_else(|| PathBuf::from(&filename));
     std::fs::write(&out_path, file_data).unwrap_or_else(|e| {
@@ -118,21 +126,7 @@ pub fn run_claim(client: &reqwest::blocking::Client, api_url: &str, key: &str, k
         vault_core::parsing::DropInput::Mnemonic { mnemonic, drop_id } => {
             let resolved_id = match drop_id {
                 Some(id) => id,
-                None => {
-                    eprintln!("Looking up drop by mnemonic...");
-                    let lookup_key = derive_drop_lookup_key(&mnemonic);
-                    let resp = vc.get_unauth_raw(&format!("/drops/by-words/{}", lookup_key));
-                    if !resp.status().is_success() {
-                        eprintln!("error: drop not found (expired or wrong words)");
-                        std::process::exit(1);
-                    }
-                    let drop: serde_json::Value = resp.json().expect("invalid JSON");
-                    if drop["claimed"].as_bool() == Some(true) {
-                        eprintln!("error: drop already claimed");
-                        std::process::exit(1);
-                    }
-                    drop["id"].as_str().expect("missing drop id").to_string()
-                }
+                None => resolve_drop_id_by_mnemonic(&vc, &mnemonic),
             };
 
             let resp = vc.get_unauth_raw(&format!("/drops/{}", resolved_id));
@@ -240,21 +234,14 @@ pub fn run_drop_upload(
     envelope.extend_from_slice(&meta_bytes);
     envelope.extend_from_slice(&file_data);
 
-    // Pad plaintext to hide exact file size
-    let padded = pad_plaintext(&envelope);
-
-    // Generate random drop key and encrypt
+    // Generate random drop key and encrypt. `encrypt_drop_blob` pads and
+    // writes the framing every client reads (#266).
     eprintln!("Encrypting {}...", file_name);
     let mut drop_key = [0u8; 32];
     rand::rngs::OsRng.fill_bytes(&mut drop_key);
 
-    let enc = vault_core::crypto::encrypt_item_v1(&drop_key, &padded, b"drop-blob")
-        .expect("encryption failed");
-
-    // Build blob: nonce(24) + V1 ciphertext
-    let mut blob = Vec::with_capacity(24 + enc.ciphertext.len());
-    blob.extend_from_slice(&enc.nonce);
-    blob.extend_from_slice(&enc.ciphertext);
+    let blob =
+        vault_core::drops::encrypt_drop_blob(&drop_key, &envelope).expect("encryption failed");
 
     // Generate BIP39 mnemonic and derive keys
     let mnemonic = generate_bip39_mnemonic();
@@ -326,7 +313,9 @@ pub fn run_drop_upload(
     }
 
     // Create drop record
-    let nonce_array: Vec<u8> = enc.nonce.to_vec();
+    // The blob carries its own nonce, at bytes 1..25. The server still
+    // requires the field (#249), so send the real one.
+    let nonce_array: Vec<u8> = blob[1..25].to_vec();
     let wrapped_array: Vec<u8> = wrapped_drop_key;
 
     let drop_resp: serde_json::Value = vc

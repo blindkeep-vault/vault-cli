@@ -39,7 +39,7 @@ pub use vault_core::drops::{
     wrap_drop_key,
 };
 pub use vault_core::envelope::{decrypt_inline_envelope, parse_envelope, SecretBlob};
-pub use vault_core::padding::{pad_plaintext, unpad};
+pub use vault_core::padding::unpad;
 pub use vault_core::util::{json_to_array32, json_to_bytes, parse_duration};
 
 pub use http::VaultClient;
