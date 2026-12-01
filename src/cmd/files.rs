@@ -192,11 +192,8 @@ pub fn run_file_get(
                 Err(_) => continue,
             };
 
-        // Envelope may be padded (web UI pads it) or raw (legacy V0). Try
-        // unpad first; on failure fall through to the raw bytes so legacy
-        // unpadded envelopes still match. Tampered V1 prefixes slip through
-        // here as garbage that fails JSON parse — accepted (#129 L-1).
-        let envelope_bytes = unpad(&decrypted).unwrap_or(&decrypted[..]);
+        // Envelopes written before their client padded stay readable (#267).
+        let envelope_bytes = vault_core::padding::unpad_or_raw(&decrypted);
 
         let Ok(blob) = serde_json::from_slice::<SecretBlob>(envelope_bytes) else {
             continue;
@@ -243,10 +240,9 @@ pub fn run_file_get(
             std::process::exit(1);
         });
 
-    // Unpad to get original file bytes; legacy V0 file blobs were stored
-    // un-padded, so fall through to the raw decrypted bytes on prefix
-    // failure. Tampered V1 prefix → garbage file (#129 L-1, residual).
-    let file_bytes = unpad(&decrypted).unwrap_or(&decrypted[..]);
+    // File blobs written before their client padded come back whole; a
+    // lenient unpad cut an unpadded MP4 or HEIC to its first bytes (#267).
+    let file_bytes = vault_core::padding::unpad_or_raw(&decrypted);
 
     // Determine output path
     let out_path =
