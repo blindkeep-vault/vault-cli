@@ -312,10 +312,8 @@ pub fn run_drop_upload(
         }
     }
 
-    // Create drop record
-    // The blob carries its own nonce, at bytes 1..25. The server still
-    // requires the field (#249), so send the real one.
-    let nonce_array: Vec<u8> = blob[1..25].to_vec();
+    // Create the drop record. The blob carries its own nonce, so the
+    // request sends none (#249).
     let wrapped_array: Vec<u8> = wrapped_drop_key;
 
     let drop_resp: serde_json::Value = vc
@@ -324,7 +322,6 @@ pub fn run_drop_upload(
             &serde_json::json!({
                 "s3_key": s3_key,
                 "size_bytes": blob.len(),
-                "nonce": nonce_array,
                 "wrapped_drop_key": wrapped_array,
                 "lookup_key": lookup_key,
                 "drop_key_version": 2,
