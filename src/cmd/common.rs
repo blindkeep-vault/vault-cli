@@ -284,6 +284,54 @@ pub fn decrypt_item_blob(
     }
 }
 
+/// Is this `GET /items` row a claimed drop or a dead-drop inbox
+/// submission? Their blob is in the drop format, not the item format, so
+/// the JSON-envelope path can't open them (#331).
+pub fn is_drop_item(item: &serde_json::Value) -> bool {
+    matches!(item["source"].as_str(), Some("drop") | Some("inbox"))
+}
+
+/// Open a claimed-drop or inbox item from its `GET /items` row (#331).
+///
+/// The listing carries the blob (fetched from S3 when it lives there);
+/// fall back to `GET /items/{id}/blob` when it doesn't.
+pub fn open_drop_item(
+    vc: &super::http::VaultClient,
+    item: &serde_json::Value,
+    item_key: &[u8; 32],
+) -> Option<vault_core::drops::DropItem> {
+    let item_id = item["id"].as_str().unwrap_or("");
+    let listed = item["encrypted_blob"].as_str().unwrap_or("");
+    let blob = if listed.is_empty() {
+        let resp = vc.get_raw(&format!("/items/{}/blob", item_id));
+        if !resp.status().is_success() {
+            return None;
+        }
+        let raw = resp.bytes().ok()?.to_vec();
+        STANDARD.decode(&raw).unwrap_or(raw)
+    } else {
+        STANDARD.decode(listed).ok()?
+    };
+    vault_core::drops::decrypt_drop_item(item_key, &blob, item_id).ok()
+}
+
+/// The file metadata of an opened drop item, in the shape `ls` and `get`
+/// render, so a claimed drop lists as a file.
+pub fn drop_item_blob(item: &vault_core::drops::DropItem) -> SecretBlob {
+    SecretBlob {
+        name: item.name.clone(),
+        content: None,
+        label: None,
+        item_type: Some("file".to_string()),
+        value: None,
+        filename: Some(item.name.clone()),
+        mime_type: item.mime_type.clone(),
+        file_size: Some(item.data.len() as u64),
+        file_wrapped_key: None,
+        file_nonce: None,
+    }
+}
+
 pub fn fetch_and_decrypt_secrets(
     client: &reqwest::blocking::Client,
     auth: &AuthContext,
@@ -338,6 +386,19 @@ pub fn fetch_secrets_full(
                 continue;
             }
         };
+
+        if is_drop_item(item) {
+            let vc = super::http::VaultClient::new(api_url, jwt);
+            match open_drop_item(&vc, item, &item_key) {
+                Some(drop) => secrets.push((
+                    item_id,
+                    drop_item_blob(&drop),
+                    serde_json::to_string(item).unwrap_or_default(),
+                )),
+                None => skipped_decrypt += 1,
+            }
+            continue;
+        }
 
         // For file items, the envelope is inline in encrypted_blob (file data is at file_blob_key).
         // For regular items, fetch blob from /items/:id/blob.

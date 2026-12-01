@@ -158,6 +158,24 @@ pub fn run_file_get(
             Err(_) => continue,
         };
 
+        // A claimed drop or inbox submission carries the file itself, in
+        // the drop format (#331).
+        if is_drop_item(item) {
+            let Some(drop) = open_drop_item(&vc, item, &item_key) else {
+                continue;
+            };
+            if drop.name != label {
+                continue;
+            }
+            let out_path = output.unwrap_or_else(|| PathBuf::from(&drop.name));
+            std::fs::write(&out_path, &drop.data[..]).unwrap_or_else(|e| {
+                eprintln!("error writing {}: {}", out_path.display(), e);
+                std::process::exit(1);
+            });
+            eprintln!("File '{}' saved to {}", label, out_path.display());
+            return;
+        }
+
         // Decrypt the inline envelope
         let enc_blob_str = item["encrypted_blob"].as_str().unwrap_or("");
         if enc_blob_str.is_empty() {
