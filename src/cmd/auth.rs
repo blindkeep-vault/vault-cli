@@ -33,6 +33,7 @@ pub fn run_register(_client: &reqwest::blocking::Client, api_url: &str) {
                 "public_key": reg.public_key.to_vec(),
                 "encrypted_private_key": reg.encrypted_private_key,
                 "client_salt": reg.client_salt,
+                "encrypted_master_key": reg.encrypted_master_key,
             }),
         )
         .json()

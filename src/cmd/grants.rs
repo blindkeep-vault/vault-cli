@@ -416,12 +416,16 @@ pub fn run_grant_access(
     let me: serde_json::Value = vc.get("/auth/me").json().expect("invalid JSON");
     let encrypted_privkey = json_to_bytes(&me["encrypted_private_key"]);
 
-    let private_key =
-        vault_core::client::decrypt_private_key_from_master(master_key, &encrypted_privkey)
-            .unwrap_or_else(|e| {
-                eprintln!("error decrypting private key: {}", e);
-                std::process::exit(1);
-            });
+    let my_user_id = me["user_id"].as_str().unwrap_or_default();
+    let private_key = vault_core::client::decrypt_private_key_from_master(
+        master_key,
+        &encrypted_privkey,
+        my_user_id,
+    )
+    .unwrap_or_else(|e| {
+        eprintln!("error decrypting private key: {}", e);
+        std::process::exit(1);
+    });
 
     let my_pubkey = json_to_array32(&me["public_key"]).unwrap_or_else(|| {
         eprintln!("error: invalid public key on your account");
@@ -790,12 +794,16 @@ pub fn run_grant_reshare(
     let me: serde_json::Value = vc.get("/auth/me").json().expect("invalid JSON");
     let encrypted_privkey = json_to_bytes(&me["encrypted_private_key"]);
 
-    let private_key =
-        vault_core::client::decrypt_private_key_from_master(master_key, &encrypted_privkey)
-            .unwrap_or_else(|e| {
-                eprintln!("error decrypting private key: {}", e);
-                std::process::exit(1);
-            });
+    let my_user_id = me["user_id"].as_str().unwrap_or_default();
+    let private_key = vault_core::client::decrypt_private_key_from_master(
+        master_key,
+        &encrypted_privkey,
+        my_user_id,
+    )
+    .unwrap_or_else(|e| {
+        eprintln!("error decrypting private key: {}", e);
+        std::process::exit(1);
+    });
 
     let my_pubkey = json_to_array32(&me["public_key"]).unwrap_or_else(|| {
         eprintln!("error: invalid key data on grant");
