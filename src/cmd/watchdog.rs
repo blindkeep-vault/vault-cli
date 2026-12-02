@@ -146,6 +146,6 @@ fn parse_duration_secs(s: &str) -> Result<i32, String> {
         return Ok(n);
     }
     let dur = vault_core::util::parse_duration(s).map_err(|e| e.to_string())?;
-    let secs = dur.num_seconds();
+    let secs = dur.whole_seconds();
     i32::try_from(secs).map_err(|_| format!("duration {secs}s exceeds i32 range"))
 }

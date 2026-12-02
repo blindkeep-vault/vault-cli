@@ -21,7 +21,7 @@ sha2 = "0.10"
 hmac = "0.12"
 hkdf = "0.12"
 ed25519-dalek = { version = "2", features = ["rand_core"] }
-chrono = "0.4"
+time = { version = "0.3", features = ["formatting", "parsing"] }
 bip39 = "2"
 rand = "0.8"
 mime_guess = "2"

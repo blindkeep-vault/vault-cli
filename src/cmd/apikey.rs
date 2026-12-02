@@ -103,12 +103,12 @@ pub fn run_apikey_create(
     };
 
     let expires_at = expires.map(|e| {
-        let now = chrono::Utc::now();
+        let now = time::OffsetDateTime::now_utc();
         let duration = parse_duration(e).unwrap_or_else(|err| {
             eprintln!("error: {}", err);
             std::process::exit(1);
         });
-        (now + duration).to_rfc3339()
+        vault_core::timestamp::to_rfc3339(now + duration)
     });
 
     let mut body = serde_json::json!({

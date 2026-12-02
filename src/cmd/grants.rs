@@ -181,7 +181,8 @@ pub fn run_grant_create(
             eprintln!("error: {}", e);
             std::process::exit(1);
         });
-        let expires_at = (chrono::Utc::now() + duration).to_rfc3339();
+        let expires_at =
+            vault_core::timestamp::to_rfc3339(time::OffsetDateTime::now_utc() + duration);
         policy["expires_at"] = serde_json::json!(expires_at);
     }
 
@@ -277,7 +278,8 @@ fn run_grant_create_event_log(
             eprintln!("error: {}", e);
             std::process::exit(1);
         });
-        let expires_at = (chrono::Utc::now() + duration).to_rfc3339();
+        let expires_at =
+            vault_core::timestamp::to_rfc3339(time::OffsetDateTime::now_utc() + duration);
         policy["expires_at"] = serde_json::json!(expires_at);
     }
 
@@ -605,7 +607,8 @@ pub fn run_grant_create_link(
             eprintln!("error: {}", e);
             std::process::exit(1);
         });
-        let expires_at = (chrono::Utc::now() + duration).to_rfc3339();
+        let expires_at =
+            vault_core::timestamp::to_rfc3339(time::OffsetDateTime::now_utc() + duration);
         policy["expires_at"] = serde_json::json!(expires_at);
     }
 
@@ -861,7 +864,8 @@ pub fn run_grant_reshare(
             eprintln!("error: {}", e);
             std::process::exit(1);
         });
-        let expires_at = (chrono::Utc::now() + duration).to_rfc3339();
+        let expires_at =
+            vault_core::timestamp::to_rfc3339(time::OffsetDateTime::now_utc() + duration);
         policy["expires_at"] = serde_json::json!(expires_at);
     }
 

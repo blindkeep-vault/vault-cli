@@ -4,9 +4,6 @@ ignore = [
     # that backend is only built on nightly Rust; CI and every release build
     # use stable. No patched 4.x release exists.
     { id = "RUSTSEC-2026-0620", reason = "AVX-512 backend is nightly-only on 4.1.x; we build on stable" },
-    # `chrono` is unmaintained, with no replacement release. #376 tracks the
-    # move to `time` or `jiff`.
-    { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained; migration tracked in #376" },
 ]
 
 [licenses]

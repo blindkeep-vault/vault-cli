@@ -290,8 +290,8 @@ async fn auth_api_key(
     {
         // Check expiry
         if let Some(exp) = expires_at {
-            if let Ok(exp_dt) = chrono::DateTime::parse_from_rfc3339(exp) {
-                if exp_dt < chrono::Utc::now() {
+            if let Ok(exp_dt) = vault_core::timestamp::parse_rfc3339(exp) {
+                if exp_dt < time::OffsetDateTime::now_utc() {
                     continue;
                 }
             }
@@ -357,7 +357,7 @@ async fn refresh(
         .map_err(|_| vault_core::error::ApiError::Unauthorized)?;
 
     // Reject if expired more than 1 hour ago
-    let now = chrono::Utc::now().timestamp() as usize;
+    let now = time::OffsetDateTime::now_utc().unix_timestamp() as usize;
     if claims.exp < now && now - claims.exp > 3600 {
         return Err(vault_core::error::ApiError::Unauthorized.into());
     }
@@ -694,14 +694,13 @@ async fn access_grant(
     let policy: vault_core::Policy =
         serde_json::from_value(grant.policy.clone()).unwrap_or_default();
     let operation = body.map(|b| b.0.operation).unwrap_or_else(|| "view".into());
-    let now = chrono::Utc::now();
+    let now = time::OffsetDateTime::now_utc();
 
     // Parse claimed_at for TTL calculation
     let first_accessed_at = grant
         .claimed_at
         .as_ref()
-        .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-        .map(|dt| dt.with_timezone(&chrono::Utc));
+        .and_then(|s| vault_core::timestamp::parse_rfc3339(s).ok());
 
     if policy.is_expired(now, grant.view_count, first_accessed_at) {
         return Err(vault_core::error::ApiError::Forbidden.into());

@@ -259,7 +259,7 @@ impl Database {
         encrypted_master_key: Option<&[u8]>,
         client_salt: &[u8],
     ) -> Result<UserRow, rusqlite::Error> {
-        let now = chrono::Utc::now().to_rfc3339();
+        let now = vault_core::timestamp::to_rfc3339(vault_core::timestamp::now());
         let conn = self.conn.lock().unwrap();
         conn.execute(
             "INSERT INTO users (id, email, auth_key_hash, public_key, encrypted_private_key, encrypted_master_key, client_salt, created_at, updated_at)
@@ -326,7 +326,7 @@ impl Database {
         size_bytes: Option<i64>,
         file_blob_key: Option<&str>,
     ) -> Result<ItemRow, rusqlite::Error> {
-        let now = chrono::Utc::now().to_rfc3339();
+        let now = vault_core::timestamp::to_rfc3339(vault_core::timestamp::now());
         let meta_str = serde_json::to_string(metadata).unwrap_or_default();
         let conn = self.conn.lock().unwrap();
         conn.execute(
@@ -417,7 +417,7 @@ impl Database {
         policy: &serde_json::Value,
         file_wrapped_key: Option<&[u8]>,
     ) -> Result<GrantRow, rusqlite::Error> {
-        let now = chrono::Utc::now().to_rfc3339();
+        let now = vault_core::timestamp::to_rfc3339(vault_core::timestamp::now());
         let policy_str = serde_json::to_string(policy).unwrap_or_default();
         let conn = self.conn.lock().unwrap();
         conn.execute(
@@ -456,7 +456,7 @@ impl Database {
     }
 
     pub fn claim_grant(&self, id: &str, grantee_id: &str) -> Result<bool, rusqlite::Error> {
-        let now = chrono::Utc::now().to_rfc3339();
+        let now = vault_core::timestamp::to_rfc3339(vault_core::timestamp::now());
         let conn = self.conn.lock().unwrap();
         let affected = conn.execute(
             "UPDATE grants SET status = 'active', grantee_id = ?2, claimed_at = ?3 WHERE id = ?1 AND status = 'pending'",
@@ -489,7 +489,7 @@ impl Database {
     }
 
     pub fn revoke_grant(&self, id: &str, grantor_id: &str) -> Result<bool, rusqlite::Error> {
-        let now = chrono::Utc::now().to_rfc3339();
+        let now = vault_core::timestamp::to_rfc3339(vault_core::timestamp::now());
         let conn = self.conn.lock().unwrap();
         let affected = conn.execute(
             "UPDATE grants SET status = 'revoked', revoked_at = ?3 WHERE id = ?1 AND grantor_id = ?2",
@@ -569,7 +569,7 @@ impl Database {
         details: &serde_json::Value,
     ) {
         let id = uuid::Uuid::new_v4().to_string();
-        let now = chrono::Utc::now().to_rfc3339();
+        let now = vault_core::timestamp::to_rfc3339(vault_core::timestamp::now());
         let details_str = serde_json::to_string(details).unwrap_or_default();
         let conn = self.conn.lock().unwrap();
         conn.execute(

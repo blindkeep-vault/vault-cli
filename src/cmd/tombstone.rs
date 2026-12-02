@@ -40,7 +40,7 @@ pub fn run_tombstone(
         // server clamps zero up to its MIN_RETENTION_DAYS of 1 — surfacing
         // the rounding here keeps the CLI / server retention window
         // readable to the caller.
-        let seconds = duration.num_seconds().max(0);
+        let seconds = duration.whole_seconds().max(0);
         let days = ((seconds + 86_399) / 86_400).max(1) as u32;
         body["retention_days"] = serde_json::json!(days);
     }
