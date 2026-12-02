@@ -192,8 +192,9 @@ pub fn run_file_get(
                 Err(_) => continue,
             };
 
-        // Envelopes written before their client padded stay readable (#267).
-        let envelope_bytes = vault_core::padding::unpad_or_raw(&decrypted);
+        let Ok(envelope_bytes) = vault_core::padding::unpad_exact(&decrypted) else {
+            continue;
+        };
 
         let Ok(blob) = serde_json::from_slice::<SecretBlob>(envelope_bytes) else {
             continue;
@@ -240,9 +241,12 @@ pub fn run_file_get(
             std::process::exit(1);
         });
 
-    // File blobs written before their client padded come back whole; a
-    // lenient unpad cut an unpadded MP4 or HEIC to its first bytes (#267).
-    let file_bytes = vault_core::padding::unpad_or_raw(&decrypted);
+    // Exact, not prefix-only: a prefix-only unpad cut an unpadded MP4 or
+    // HEIC to its first bytes (#267).
+    let file_bytes = vault_core::padding::unpad_exact(&decrypted).unwrap_or_else(|e| {
+        eprintln!("error decrypting file: {}", e);
+        std::process::exit(1);
+    });
 
     // Determine output path
     let out_path =

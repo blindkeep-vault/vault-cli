@@ -458,8 +458,10 @@ pub fn run_grant_access(
             eprintln!("error decrypting grant content: {}", e);
             std::process::exit(1);
         });
-    // Padded unless an older vault-cli or vault-mobile wrote it (#267).
-    let plaintext = vault_core::padding::unpad_or_raw(&decrypted);
+    let plaintext = vault_core::padding::unpad_exact(&decrypted).unwrap_or_else(|e| {
+        eprintln!("error decrypting grant content: {}", e);
+        std::process::exit(1);
+    });
 
     // Try to parse as SecretBlob (CLI-created items)
     if let Ok(blob) = serde_json::from_slice::<SecretBlob>(plaintext) {
