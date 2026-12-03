@@ -29,10 +29,12 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      # Build against vault-core main, not the lockfile's pin, so the check
-      # uses the latest published key list.
-      - name: Update vault-core
-        run: cargo update -p vault-core
+      # Build against vault-core main, so the check uses the latest published
+      # key list. The committed Cargo.lock comes from the monorepo, where
+      # vault-core is a path dependency, so `cargo update -p vault-core`
+      # can't match it; resolve the lockfile fresh instead.
+      - name: Resolve dependencies against vault-core main
+        run: cargo generate-lockfile
 
       - name: Compare with https://api.blindkeep.com
         run: cargo run --quiet -- --api-url https://api.blindkeep.com notary-keys
