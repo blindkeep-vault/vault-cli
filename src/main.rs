@@ -86,6 +86,10 @@ pub(crate) enum Command {
         #[arg(long = "key")]
         keys: Vec<String>,
     },
+    /// Check a server's notary key history (`/notary/keys`) against the
+    /// BlindKeep keys built into the CLI. Exits 1 if they differ: a rotation
+    /// not published yet, or a key history changed on one side only.
+    NotaryKeys,
     /// List notarizations
     Notarizations {
         /// JWT token
@@ -893,6 +897,9 @@ fn main() {
             keys,
         }) => {
             cmd::notarize::run_verify(&certificate, document.as_deref(), &keys);
+        }
+        Some(Command::NotaryKeys) => {
+            cmd::notarize::run_check_notary_keys(&client, &cli.api_url);
         }
         Some(Command::Notarizations { token }) => {
             cmd::notarize::run_list_notarizations(&client, &cli.api_url, &token);

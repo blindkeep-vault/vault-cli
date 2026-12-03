@@ -229,6 +229,37 @@ pub fn run_verify(
     }
 }
 
+/// Compare `api_url`'s `/notary/keys` with the key list built into the CLI.
+pub fn run_check_notary_keys(client: &reqwest::blocking::Client, api_url: &str) {
+    let url = format!("{}/notary/keys", api_url.trim_end_matches('/'));
+    let body: serde_json::Value = client
+        .get(&url)
+        .send()
+        .and_then(|r| r.error_for_status())
+        .and_then(|r| r.json())
+        .unwrap_or_else(|e| {
+            eprintln!("error fetching {url}: {e}");
+            std::process::exit(1);
+        });
+    let server = vault_core::notary::parse_server_keys(&body).unwrap_or_else(|e| {
+        eprintln!("error reading {url}: {e}");
+        std::process::exit(1);
+    });
+    let published = vault_core::notary::builtin_keys();
+    let diffs = vault_core::notary::compare_key_lists(&published, &server);
+    if diffs.is_empty() {
+        eprintln!(
+            "[PASS] {url} matches the {} published notary key(s)",
+            published.len()
+        );
+        return;
+    }
+    for d in &diffs {
+        eprintln!("[FAIL] {d}");
+    }
+    std::process::exit(1);
+}
+
 pub fn run_list_notarizations(_client: &reqwest::blocking::Client, api_url: &str, token: &str) {
     let vc = VaultClient::new(api_url, token);
     let rows: Vec<serde_json::Value> = vc.get("/notarizations").json().expect("invalid JSON");

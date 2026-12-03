@@ -1,0 +1,38 @@
+name: Notary keys
+
+# Daily check that BlindKeep's notary key history (/notary/keys) matches the
+# published list compiled into this CLI (vault-core/notary-keys.json). A
+# failure means a key rotation hasn't been published yet, or one side's key
+# history changed without the other. See doc/NOTARY_KEY_ROTATION.md in the
+# BlindKeep monorepo.
+
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+
+jobs:
+  check:
+    name: Check notary keys
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure git auth
+        run: git config --global url."https://x-access-token:${{ secrets.VAULT_REPOS_TOKEN }}@github.com/".insteadOf "ssh://git@github.com/"
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      # Build against vault-core main, not the lockfile's pin, so the check
+      # uses the latest published key list.
+      - name: Update vault-core
+        run: cargo update -p vault-core
+
+      - name: Compare with https://api.blindkeep.com
+        run: cargo run --quiet -- --api-url https://api.blindkeep.com notary-keys

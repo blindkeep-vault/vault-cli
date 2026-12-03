@@ -362,6 +362,10 @@ vault-cli verify cert.json document.pdf
 # (from its /notary/key) instead of the BlindKeep keys built into the CLI
 vault-cli verify cert.json --key <base64-public-key>
 
+# Check that a server's notary key history matches the BlindKeep keys built
+# into the CLI. Exits 1 on any difference, such as an unpublished rotation.
+vault-cli notary-keys
+
 # List notarizations
 vault-cli notarizations --token $VAULT_TOKEN
 ```
