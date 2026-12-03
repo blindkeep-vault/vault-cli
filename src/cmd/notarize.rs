@@ -72,6 +72,14 @@ pub fn run_notarize(
             );
             return;
         }
+        // The TSA certificate depends on the notary key that signed the row,
+        // so point at that key's certificate rather than the current one.
+        let tsa_cert_path = tsr_resp
+            .headers()
+            .get("x-notary-key-id")
+            .and_then(|v| v.to_str().ok())
+            .map(|id| format!("/notary/tsa-cert/{id}.pem"))
+            .unwrap_or_else(|| "/notary/tsa-cert.pem".to_string());
         let tsr_bytes = tsr_resp.bytes().unwrap_or_else(|e| {
             eprintln!("error reading TSR body: {}", e);
             std::process::exit(1);
@@ -84,7 +92,7 @@ pub fn run_notarize(
         eprintln!("RFC 3161 TSR saved to {}", tsr_path.display());
         eprintln!();
         eprintln!("To verify:");
-        eprintln!("  curl -s {}/notary/tsa-cert.pem > tsa.pem", api_url);
+        eprintln!("  curl -s {}{} > tsa.pem", api_url, tsa_cert_path);
         eprintln!(
             "  openssl ts -verify -in {} -data <original-file> -CAfile tsa.pem",
             tsr_path.display()
@@ -92,7 +100,69 @@ pub fn run_notarize(
     }
 }
 
-pub fn run_verify(certificate_path: &std::path::Path, document: Option<&std::path::Path>) {
+/// The notary keys a verifier trusts: the `--key` values if any were given,
+/// otherwise the BlindKeep notary keys built into vault-core. A `--key` is a
+/// 32-byte Ed25519 public key in base64 (as `/notary/key` returns it) or hex.
+pub fn trusted_keys(keys: &[String]) -> Vec<vault_core::notary::TrustedKey> {
+    if keys.is_empty() {
+        return vault_core::notary::builtin_keys();
+    }
+    keys.iter()
+        .map(|k| {
+            let bytes = if k.len() == 64 && k.chars().all(|c| c.is_ascii_hexdigit()) {
+                hex::decode(k).ok()
+            } else {
+                STANDARD.decode(k).ok()
+            };
+            let pk: [u8; 32] = bytes.and_then(|b| b.try_into().ok()).unwrap_or_else(|| {
+                eprintln!("error: --key {k} is not a 32-byte key in base64 or hex");
+                std::process::exit(1);
+            });
+            vault_core::notary::TrustedKey::current(pk)
+        })
+        .collect()
+}
+
+/// One line per check of a certificate report, for `notarize verify` and
+/// `log verify`.
+pub fn describe_report(r: &vault_core::notary::CertificateReport) -> Vec<String> {
+    use vault_core::notary::KeyStatus;
+    let mark = |ok: bool| if ok { "[PASS]" } else { "[FAIL]" };
+    let id = r
+        .key_id
+        .as_deref()
+        .map(|id| format!(" {id}"))
+        .unwrap_or_default();
+    let key_line = match r.key_status {
+        KeyStatus::Current => format!("[PASS] Signed by notary key{id} (current)"),
+        KeyStatus::Retired if r.key_in_validity == Some(true) => {
+            format!("[PASS] Signed by notary key{id} (retired, in use when signed)")
+        }
+        KeyStatus::Retired => format!("[FAIL] Signed by notary key{id} after it was retired"),
+        KeyStatus::Revoked => format!(
+            "[WARN] Signed by revoked notary key{id}: trust it only if an RFC 3161 anchor \
+             from before the revocation covers it (check with openssl ts -verify)"
+        ),
+        KeyStatus::Unknown => {
+            "[FAIL] Signing key isn't a trusted notary key (see --key)".to_string()
+        }
+    };
+    vec![
+        format!("{} Ed25519 signature", mark(r.signature)),
+        format!("{} Merkle inclusion proof", mark(r.inclusion)),
+        key_line,
+    ]
+}
+
+/// Verify a certificate offline. Exits 0 when it's valid, 1 when it isn't,
+/// and 2 when it's signed by a revoked key and needs an anchor to settle it.
+pub fn run_verify(
+    certificate_path: &std::path::Path,
+    document: Option<&std::path::Path>,
+    keys: &[String],
+) {
+    use vault_core::notary::Verdict;
+
     let cert_json = std::fs::read_to_string(certificate_path).unwrap_or_else(|e| {
         eprintln!("error reading {}: {}", certificate_path.display(), e);
         std::process::exit(1);
@@ -102,16 +172,16 @@ pub fn run_verify(certificate_path: &std::path::Path, document: Option<&std::pat
         std::process::exit(1);
     });
 
-    // 1. Verify document hash if provided
+    let mut document_ok = true;
     if let Some(doc_path) = document {
         let data = std::fs::read(doc_path).unwrap_or_else(|e| {
             eprintln!("error reading {}: {}", doc_path.display(), e);
             std::process::exit(1);
         });
-        let hash = Sha256::digest(&data);
-        let hash_hex = hex::encode(hash);
+        let hash_hex = hex::encode(Sha256::digest(&data));
         let cert_hash = cert["content_hash"].as_str().unwrap_or("");
-        if hash_hex == cert_hash {
+        document_ok = hash_hex == cert_hash;
+        if document_ok {
             eprintln!("[PASS] Document hash matches certificate");
         } else {
             eprintln!("[FAIL] Document hash mismatch");
@@ -120,48 +190,15 @@ pub fn run_verify(certificate_path: &std::path::Path, document: Option<&std::pat
         }
     }
 
-    // 2. Verify Ed25519 signature
-    let content_hash_hex = cert["content_hash"].as_str().unwrap_or("");
-    let content_hash = hex::decode(content_hash_hex).unwrap_or_default();
-    let tree_root_hex = cert["tree_root"].as_str().unwrap_or("");
-    let tree_root = hex::decode(tree_root_hex).unwrap_or_default();
-    let timestamp_millis = cert["timestamp_millis"].as_i64().unwrap_or(0);
-    let signature_b64 = cert["signature"].as_str().unwrap_or("");
-    let signature = STANDARD.decode(signature_b64).unwrap_or_default();
-    let signing_key_b64 = cert["signing_key"].as_str().unwrap_or("");
-    let signing_key = STANDARD.decode(signing_key_b64).unwrap_or_default();
-
-    if content_hash.len() == 32
-        && tree_root.len() == 32
-        && signature.len() == 64
-        && signing_key.len() == 32
-    {
-        let mut pk = [0u8; 32];
-        pk.copy_from_slice(&signing_key);
-        let mut ch = [0u8; 32];
-        ch.copy_from_slice(&content_hash);
-        let mut tr = [0u8; 32];
-        tr.copy_from_slice(&tree_root);
-        let mut sig = [0u8; 64];
-        sig.copy_from_slice(&signature);
-
-        if vault_core::crypto::verify_notarization_signature(
-            &pk,
-            &ch,
-            None,
-            timestamp_millis,
-            &tr,
-            &sig,
-        ) {
-            eprintln!("[PASS] Ed25519 signature valid");
-        } else {
-            eprintln!("[FAIL] Ed25519 signature invalid");
-        }
-    } else {
-        eprintln!("[FAIL] Invalid certificate field lengths");
+    let report =
+        vault_core::notary::verify_certificate(&cert, &trusted_keys(keys)).unwrap_or_else(|e| {
+            eprintln!("[FAIL] {e}");
+            std::process::exit(1);
+        });
+    for line in describe_report(&report) {
+        eprintln!("{line}");
     }
 
-    // 3. Print metadata
     eprintln!();
     eprintln!(
         "Notarization ID: {}",
@@ -172,9 +209,22 @@ pub fn run_verify(certificate_path: &std::path::Path, document: Option<&std::pat
         "Tree index: {} / size: {}",
         cert["tree_index"], cert["tree_size"]
     );
-    if let Some(anchors) = cert["anchors"].as_array() {
-        if !anchors.is_empty() {
-            eprintln!("Anchors: {} RFC 3161 anchor(s)", anchors.len());
+    if report.anchors > 0 {
+        eprintln!(
+            "Anchors: {} RFC 3161 anchor(s), not checked here",
+            report.anchors
+        );
+    }
+
+    match report.verdict {
+        Verdict::Valid if document_ok => eprintln!("\nCertificate is valid."),
+        Verdict::Valid | Verdict::Invalid => {
+            eprintln!("\nCertificate is NOT valid.");
+            std::process::exit(1);
+        }
+        Verdict::Unverifiable => {
+            eprintln!("\nCertificate can't be verified offline: its key is revoked.");
+            std::process::exit(2);
         }
     }
 }

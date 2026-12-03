@@ -72,12 +72,19 @@ pub(crate) enum Command {
         #[arg(long)]
         rfc3161: bool,
     },
-    /// Verify a notarization certificate
+    /// Verify a notarization certificate offline: its signature, its Merkle
+    /// inclusion proof, and that a BlindKeep notary key signed it. Exits 1
+    /// if it isn't valid, 2 if its key is revoked.
     Verify {
         /// Certificate JSON file
         certificate: PathBuf,
         /// Optional document to verify hash against
         document: Option<PathBuf>,
+        /// Trust this notary public key (base64 or hex) instead of the
+        /// BlindKeep keys built into the CLI. Repeatable. For a self-hosted
+        /// or dev server, use the key from its `/notary/key`.
+        #[arg(long = "key")]
+        keys: Vec<String>,
     },
     /// List notarizations
     Notarizations {
@@ -701,7 +708,8 @@ pub(crate) enum LogAction {
     },
     /// Verify a contiguous range of entries: fetch each inclusion-proof
     /// certificate, recompute the leaf hash locally, run `verify_inclusion`
-    /// offline, and check Ed25519 signatures. Exits non-zero on any failure.
+    /// offline, check Ed25519 signatures, and check that a BlindKeep notary
+    /// key signed each one. Exits non-zero on any failure.
     Verify {
         /// Log name.
         name: String,
@@ -711,6 +719,10 @@ pub(crate) enum LogAction {
         /// Upper bound on seq, inclusive.
         #[arg(long)]
         to: i64,
+        /// Trust this notary public key (base64 or hex) instead of the
+        /// BlindKeep keys built into the CLI. Repeatable.
+        #[arg(long = "key")]
+        keys: Vec<String>,
     },
     /// Delete a log. Existing inclusion-proof certificates remain valid
     /// against historical Merkle roots, but the server will no longer
@@ -878,8 +890,9 @@ fn main() {
         Some(Command::Verify {
             certificate,
             document,
+            keys,
         }) => {
-            cmd::notarize::run_verify(&certificate, document.as_deref());
+            cmd::notarize::run_verify(&certificate, document.as_deref(), &keys);
         }
         Some(Command::Notarizations { token }) => {
             cmd::notarize::run_list_notarizations(&client, &cli.api_url, &token);
@@ -1090,9 +1103,12 @@ fn main() {
                 to,
                 limit,
             } => cmd::log::run_entries(&client, &cli.api_url, &name, from, to, limit),
-            LogAction::Verify { name, from, to } => {
-                cmd::log::run_verify(&client, &cli.api_url, &name, from, to)
-            }
+            LogAction::Verify {
+                name,
+                from,
+                to,
+                keys,
+            } => cmd::log::run_verify(&client, &cli.api_url, &name, from, to, &keys),
             LogAction::Delete { name, yes } => {
                 cmd::log::run_delete(&client, &cli.api_url, &name, yes)
             }

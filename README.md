@@ -351,9 +351,16 @@ vault-cli notarize a1b2c3...64hex --token $VAULT_TOKEN
 # Save certificate
 vault-cli notarize document.pdf --token $VAULT_TOKEN -o cert.json
 
-# Verify a certificate
+# Verify a certificate offline: signature, Merkle inclusion proof, and that
+# a BlindKeep notary key signed it. Exits 1 if it isn't valid, and 2 if its
+# key was revoked (then only an RFC 3161 anchor from before the revocation
+# settles it).
 vault-cli verify cert.json
 vault-cli verify cert.json document.pdf
+
+# Certificates from a self-hosted or dev server: trust that server's key
+# (from its /notary/key) instead of the BlindKeep keys built into the CLI
+vault-cli verify cert.json --key <base64-public-key>
 
 # List notarizations
 vault-cli notarizations --token $VAULT_TOKEN

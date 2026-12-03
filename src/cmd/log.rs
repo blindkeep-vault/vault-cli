@@ -1,6 +1,5 @@
 use super::*;
 use uuid::Uuid;
-use vault_core::merkle::{leaf_hash, verify_inclusion};
 
 // --- Helpers ---
 
@@ -244,13 +243,17 @@ pub fn run_verify(
     name: &str,
     from: i64,
     to: i64,
+    keys: &[String],
 ) {
+    use vault_core::notary::Verdict;
+
     if to < from {
         fatal("--to must be >= --from");
     }
     let auth = get_auth(client, api_url);
     let vc = VaultClient::from_auth(&auth);
     let log_id = resolve_log_id(&vc, name);
+    let trusted = super::notarize::trusted_keys(keys);
 
     let mut all_pass = true;
     for seq in from..=to {
@@ -263,81 +266,19 @@ pub fn run_verify(
                 continue;
             }
         };
-
-        let entry_id_str = cert["entry"]["id"].as_str().unwrap_or("");
-        let entry_id = match Uuid::parse_str(entry_id_str) {
-            Ok(u) => u,
-            Err(_) => {
-                eprintln!("seq={seq} [FAIL] cert has invalid entry.id");
+        match vault_core::notary::verify_certificate(&cert, &trusted) {
+            Ok(r) if r.verdict == Verdict::Valid => println!("seq={seq} [PASS]"),
+            Ok(r) => {
+                println!("seq={seq} [FAIL]");
+                for line in super::notarize::describe_report(&r) {
+                    println!("  {line}");
+                }
                 all_pass = false;
-                continue;
             }
-        };
-
-        let payload_hash_hex = cert["entry"]["payload_hash"].as_str().unwrap_or("");
-        let payload_hash: [u8; 32] = match hex::decode(payload_hash_hex) {
-            Ok(b) if b.len() == 32 => b.as_slice().try_into().unwrap(),
-            _ => {
-                eprintln!("seq={seq} [FAIL] cert has invalid payload_hash");
+            Err(e) => {
+                println!("seq={seq} [FAIL] {e}");
                 all_pass = false;
-                continue;
             }
-        };
-        let timestamp_ms = cert["entry"]["timestamp_millis"].as_i64().unwrap_or(0);
-
-        let tree_index = cert["tree"]["index"].as_i64().unwrap_or(0);
-        let tree_size = cert["tree"]["size"].as_i64().unwrap_or(0);
-        let tree_root_hex = cert["tree"]["root"].as_str().unwrap_or("");
-        let tree_root: [u8; 32] = match hex::decode(tree_root_hex) {
-            Ok(b) if b.len() == 32 => b.as_slice().try_into().unwrap(),
-            _ => {
-                eprintln!("seq={seq} [FAIL] cert has invalid tree.root");
-                all_pass = false;
-                continue;
-            }
-        };
-        let proof: Vec<Vec<u8>> = cert["inclusion_proof"]
-            .as_array()
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(|h| h.as_str().and_then(|s| hex::decode(s).ok()))
-                    .collect()
-            })
-            .unwrap_or_default();
-
-        let leaf = leaf_hash(entry_id, &payload_hash, None, timestamp_ms);
-        let inclusion_ok = verify_inclusion(&leaf, tree_index, tree_size, &proof, &tree_root);
-
-        // Server-signature check (Ed25519 over payload_hash || 0u8*32 || ts || root).
-        let sig_b64 = cert["server_signature"].as_str().unwrap_or("");
-        let sig = STANDARD.decode(sig_b64).unwrap_or_default();
-        let key_b64 = cert["signing_key"].as_str().unwrap_or("");
-        let key = STANDARD.decode(key_b64).unwrap_or_default();
-        let sig_ok = if sig.len() == 64 && key.len() == 32 {
-            let mut pk = [0u8; 32];
-            pk.copy_from_slice(&key);
-            let mut s = [0u8; 64];
-            s.copy_from_slice(&sig);
-            vault_core::crypto::verify_notarization_signature(
-                &pk,
-                &payload_hash,
-                None,
-                timestamp_ms,
-                &tree_root,
-                &s,
-            )
-        } else {
-            false
-        };
-
-        if inclusion_ok && sig_ok {
-            println!("seq={seq} [PASS]");
-        } else {
-            println!(
-                "seq={seq} [FAIL] inclusion={} signature={}",
-                inclusion_ok, sig_ok
-            );
-            all_pass = false;
         }
     }
 
