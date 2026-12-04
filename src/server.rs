@@ -385,8 +385,10 @@ async fn get_public_key(
         .get_user_by_email(&query.email)?
         .ok_or(vault_core::error::ApiError::NotFound)?;
 
+    // The local server stores no X-Wing keys (#299): senders wrap to X25519.
     Ok(Json(requests::PublicKeyResponse {
         public_key: user.public_key,
+        xwing_public_key: None,
     }))
 }
 
